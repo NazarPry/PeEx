@@ -1,0 +1,74 @@
+pipeline {
+    agent { label 'front' }  
+    
+    stages {    
+
+        stage('Install Dependencies') {
+            steps {
+                script {
+                    sh 'npm install'
+                }
+            }
+        }         
+
+        stage('Lint') {
+            steps {
+                script {
+                    sh 'npx eslint .'
+                }
+            }
+        }
+
+        stage('Test') {
+            steps {
+                script {
+                    sh 'npm test'  
+                }
+            }
+        }        
+
+        stage('Build') {
+            steps {
+                script {
+                    sh 'npm run build'
+                }
+            }
+        }
+        
+        stage('Create GitHub Release') {
+            when {
+                branch 'main'
+            }
+            steps {
+                script {
+                     
+                        def version = sh(script: "node -p \"require('./package.json').version\"", returnStdout: true).trim()
+
+                        
+                        sh "zip -r front.zip build/*"
+                        
+                        sh 'git remote set-url origin git@github.com:NazarPry/MyFrontInter.git'
+
+                        sh """
+                            git tag v${version}
+                            git push origin v${version}
+                        """                     
+                        
+                        sh """
+                            gh release create v${version} front.zip --title "Release v${version}" --notes "Automatically generated release"
+                        """
+                     
+                }  
+            }  
+        }
+
+
+    }
+
+    post {
+                
+        always {
+            cleanWs()   
+        }
+    }
+}

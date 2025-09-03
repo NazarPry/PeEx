@@ -1,0 +1,21 @@
+datadog:
+  apiKey: "5d6422c3d309889c15dd05bfe559f8ef"
+  appKey: "472f44eeeadc06b7d2a973be151be373e5c375b1"
+  site: "datadoghq.eu"
+  logs:
+    enabled: true
+    containerCollectAll: true
+  apm:
+    enabled: true
+  processAgent:
+    enabled: true
+    processCollection: true
+  kubeStateMetricsEnabled: true
+  kubeStateMetricsCore:
+    enabled: true
+  collectEvents: true
+  kubelet:
+    tlsVerify: false
+  orchestratorExplorer:
+    enabled: true
+  clusterName: "mycluster"

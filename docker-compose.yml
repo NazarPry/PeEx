@@ -1,0 +1,33 @@
+version: '3.8'
+
+services:
+  backend:
+    image: edeko/inter_backend:0.5.0-SNAPSHOT
+    container_name: backend
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_LOGIN: ${DB_LOGIN}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_URL: ${DB_URL}
+    depends_on:
+      - postgres
+
+  frontend:
+    image: edeko/inter_frontend:0.1.0
+    container_name: frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+  postgres:
+    image: postgres:14
+    container_name: postgres
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_LOGIN}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "5432:5432"

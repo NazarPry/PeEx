@@ -1,0 +1,50 @@
+frontend:
+  name: frontend
+  image: edeko/inter_frontend:0.1.0
+  replicas: 1
+  port: 80
+  servicePort: 8000
+
+backend:
+  name: backend
+  image: edeko/inter_backend:0.5.0-SNAPSHOT
+  replicas: 2
+  port: 8080
+  env:
+    - name: DB_URL
+      value: "database:5432/mydb"
+    - name: SPRING_PROFILES_ACTIVE
+      value: "prod"
+    - name: DB_LOGIN
+      value: "myuser"
+    - name: DB_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: helm-secret
+          key: DB_PASSWORD
+
+database:
+  name: database
+  image: postgres:14
+  replicas: 1
+  port: 5432
+  env:
+    - name: POSTGRES_USER
+      value: "myuser"
+    - name: POSTGRES_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: helm-secret
+          key: DB_PASSWORD
+    - name: POSTGRES_DB
+      value: "mydb"
+  mountPath: "/var/lib/postgresql/data"
+  volumeName: "postgres-storage"
+  PVCname: "postgres-pvc"
+
+  
+ingress:
+  name: frontend-ingress
+  namespace: default
+  serviceName: frontend
+  servicePort: 8000

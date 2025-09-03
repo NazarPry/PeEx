@@ -1,0 +1,235 @@
+---
+- name: Configure PostgreSQL database and user
+  hosts: database  
+  become: yes
+  vars_files:
+    - secret.yml   
+  
+  tasks:
+    - name: Update apt packages
+      apt:
+        update_cache: yes
+        upgrade: yes
+    
+    - name: Ensure PostgreSQL is installed
+      apt:
+        name: postgresql
+        state: present
+        update_cache: yes
+
+    - name: Ensure python3-psycopg2 is installed
+      apt:
+        name: python3-psycopg2
+        state: present
+        update_cache: yes
+   
+    - name: Ensure PostgreSQL service is running
+      service:
+        name: postgresql
+        state: started
+        enabled: yes
+    
+    - name: Create a new PostgreSQL database
+      postgresql_db:
+        name: "{{ db_name }}"
+        state: present
+      become_user: postgres
+      
+        
+    - name: Create a new PostgreSQL user
+      postgresql_user:
+        name: "{{ db_user }}"
+        password: "{{ db_password }}"
+        state: present
+      become_user: postgres
+
+    - name: Grant all privileges on the database to the user
+      postgresql_privs:
+        database: "{{ db_name }}"
+        roles: "{{ db_user }}"
+        privs: ALL
+        type: database
+        state: present
+      become_user: postgres
+
+    - name: Grant all privileges on the public schema to the user
+      postgresql_privs:
+        db: "{{ db_name }}"
+        role: "{{ db_user }}"
+        objs: public
+        privs: ALL
+        type: schema
+      become_user: postgres
+
+    - name: Update listen_addresses in postgresql.conf
+      lineinfile:
+        path: /etc/postgresql/14/main/postgresql.conf
+        regexp: '^listen_addresses\s*='
+        line: "listen_addresses = '*'"  
+        state: present
+
+    - name: Додавання запису для IP-адреси 192.168.56.151 до pg_hba.conf
+      lineinfile:
+        path: /etc/postgresql/14/main/pg_hba.conf
+        line: "host    all             all             192.168.56.151/24       scram-sha-256"
+        create: yes
+        state: present
+        insertafter: '# IPv4 local connections:'
+
+
+    - name: Перезавантаження PostgreSQL для застосування змін
+      systemd:
+        name: postgresql
+        state: restarted
+
+- name: Set up backend on server-2
+  hosts: backend
+  become: yes
+  vars_files:
+    - secret.yml 
+  tasks:
+    - name: Update apt packages
+      apt:
+        update_cache: yes
+        upgrade: yes
+
+    - name: Install OpenJDK 17
+      apt:
+        name: openjdk-17-jdk
+        state: present
+          
+    - name: Clone backend repository
+      git:
+        repo: 'https://{{ github_token }}@github.com/DevOps-ProjectLevel/provedcode-backend-NazarPry.git'
+        dest: /home/vagrant/backend
+
+    - name: Ensure mvnw script is executable
+      file:
+        path: /home/vagrant/backend/mvnw
+        mode: "u+x"             
+
+    - name: Build backend application with Maven
+      command: ./mvnw clean package
+      args:
+        chdir: /home/vagrant/backend
+      
+    
+    - name: Find JAR file in target directory
+      find:
+        paths: /home/vagrant/backend/target/
+        patterns: "*.jar"
+      register: jar_file
+      
+
+    - name: Set up backend service with systemd
+      copy:
+        dest: /etc/systemd/system/backend.service
+        content: |
+          [Unit]
+          Description=Backend Service
+          After=network.target
+
+          [Service]
+          WorkingDirectory=/home/vagrant/backend/target
+          ExecStart=/usr/bin/java -jar /home/vagrant/backend/target/{{ jar_file.files[0].path | basename }}
+          Restart=always
+          User=vagrant
+          Group=vagrant
+          Environment=SPRING_PROFILES_ACTIVE=prod
+          Environment=DB_URL={{DB_URL}}
+          Environment=DB_PASSWORD={{DB_PASSWORD}}
+          Environment=DB_LOGIN={{DB_LOGIN}}
+
+
+          [Install]
+          WantedBy=multi-user.target
+      
+
+    - name: Enable and start backend service
+      systemd:
+        daemon_reload: yes
+        name: backend.service
+        enabled: yes
+        state: restarted
+        
+- name: Set up frontend on server-1
+  hosts: frontend  
+  become: yes
+  vars_files:
+    - secret.yml 
+  tasks:
+
+    - name: Update apt packages
+      apt:
+        update_cache: yes
+        upgrade: yes
+        
+    
+    - name: Add Node.js 18.x repository
+      shell: |
+        curl -fsSL https://deb.nodesource.com/setup_18.x | bash -
+      become: yes
+      args:
+        creates: /etc/apt/sources.list.d/nodesource.list  # Перевірка на наявність репозиторію
+
+    - name: Install Node.js
+      apt:
+        name: nodejs
+        state: present
+
+        
+    # 3. Клонування репозиторію фронтенду
+    - name: Clone the frontend repository
+      git:
+        repo: 'https://{{ github_token }}@github.com/DevOps-ProjectLevel/provedcode-frontend-NazarPry.git'  
+        dest: /home/vagrant/frontend  # Клонуємо в домашню папку користувача
+
+    # 4. Встановлення залежностей через npm
+    - name: Install npm dependencies
+      command: npm install
+      args:
+        chdir: /home/vagrant/frontend  # Потрібно перейти в директорію з проєктом
+         
+
+    # 5. Створення збірки фронтенду
+    - name: Build the frontend
+      command: npm run build
+      args:
+        chdir: /home/vagrant/frontend  # Потрібно перейти в директорію з проєктом
+      environment:
+        REACT_APP_BASE_URL: "{{REACT_APP_BASE_URL}}"
+
+    # 6. Встановлення Nginx
+    - name: Install Nginx
+      apt:
+        name: nginx
+        state: present
+
+    # 7. Конфігурація Nginx для обслуговування фронтенду
+    - name: Configure Nginx to serve frontend
+      template:
+        src: nginx-frontend.j2  # Шаблон для конфігурації Nginx
+        dest: /etc/nginx/sites-available/frontend
+      notify:
+        - Reload Nginx
+
+    # 8. Увімкнення конфігурації сайту в Nginx
+    - name: Enable frontend site in Nginx
+      shell: nginx -t && ln -s /etc/nginx/sites-available/frontend /etc/nginx/sites-enabled/frontend
+      args:
+        creates: /etc/nginx/sites-enabled/frontend  # Створюємо символьне посилання тільки якщо його ще немає
+
+    - name: Move build files to Nginx directory
+      copy:
+        src: /home/vagrant/frontend/build/
+        dest: /var/www/html/
+        remote_src: yes  # Вказує, що файли знаходяться на віддаленій машині
+      notify:
+        - Reload Nginx
+        
+  handlers:
+    # 10. Перезавантаження Nginx
+    - name: Reload Nginx
+      service:
+        name: nginx
+        state: restarted
